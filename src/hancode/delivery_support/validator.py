@@ -28,6 +28,9 @@ def validate_learning_delivery(collected: CollectedDelivery) -> DeliveryValidati
     blockers: list[str] = []
     warnings: list[str] = []
 
+    if state.rollback_done:
+        blockers.append("代码已回退，需要重新验证当前版本。")
+
     core_requirements = [item for item in snapshot.requirements if item.is_core]
     if not core_requirements:
         blockers.append("缺少核心需求证据。")

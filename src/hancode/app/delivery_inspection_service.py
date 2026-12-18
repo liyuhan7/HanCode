@@ -6,17 +6,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
 
-from hancode.core.config import load_config
+from hancode.app.delivery_service import DeliveryService
+from hancode.app.learning_service import LearningService
 from hancode.core.delivery_evidence import RequirementCoverage
 from hancode.core.errors import HanCodeError, StructuredError
 from hancode.core.models import TaskStatus
 from hancode.core.state import load_state, reconcile_state
-from hancode.runtime.delivery_pipeline import (
-    _delivery_blockers,
-    _delivery_status,
-    _empty_evidence,
-)
-from hancode.storage.delivery_evidence import DeliveryEvidenceStore
 from hancode.storage.workspace import task_path
 from hancode.tooling.delivery_tools import read_test_report
 
@@ -98,23 +93,20 @@ class DeliveryInspectionService:
         """Read the delivery gate inputs without generating any artifact."""
         task_root = task_path(project_root, task_id)
         state = reconcile_state(task_root, load_state(task_root))
-        evidence = DeliveryEvidenceStore().load(task_root) or _empty_evidence(task_id)
-        config = load_config(project_root, task_id)
-        blockers = _delivery_blockers(
-            state,
-            evidence,
-            build_required=config.build_command is not None,
-        )
-        status = _delivery_status(state, blockers)
-        export_ready = status is TaskStatus.COMPLETED and state.status is TaskStatus.COMPLETED
+        decision = DeliveryService().get_result(project_root, task_id)
+        ready = decision.status is TaskStatus.COMPLETED and state.status is TaskStatus.COMPLETED
+        knowledge_count = len(decision.knowledge_items)
+        if decision.learning_contract_status != "unknown":
+            snapshot = LearningService().load_snapshot(project_root, task_id)
+            knowledge_count = len(snapshot.knowledge_cards)
         return DeliverySummary(
             task_id=task_id,
-            status=status.value,
-            blockers=blockers,
+            status=decision.status.value,
+            blockers=decision.blockers,
             latest_test_status=state.latest_test_status,
-            latest_build_status=evidence.latest_build_status,
-            requirements=evidence.requirements,
-            knowledge_count=len(evidence.knowledge_items),
+            latest_build_status=decision.latest_build_status,
+            requirements=decision.requirements,
+            knowledge_count=knowledge_count,
             artifacts=dict(state.artifacts),
-            export_ready=export_ready,
+            export_ready=ready,
         )

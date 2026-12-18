@@ -1599,8 +1599,8 @@ class AgentLoop:
             # Commit gate: linearize this action against steering before any
             # side effect (recovery bookkeeping, checkpoint, dispatch). If
             # steering advanced the revision, REPLAN with the fresh snapshot.
-            # Acknowledgement (marking steering CONSUMED) is deferred to the
-            # R3 Prepare-Commit-Apply refactor; steering stays effective here.
+            # Acknowledge only after successful execution. A committed action
+            # can still be denied by policy or interrupted during approval.
             if steering_snapshot is not None:
                 action_digest = compute_action_digest(
                     action_type=action.type,
@@ -5087,22 +5087,9 @@ class AgentLoop:
         Fails closed if the phase, task, checkpoint pointers, OR any target
         file's on-disk hash changed since the approval was requested.
         """
-        if record.phase is not state.current_phase:
-            return False
-        if record.task_id != state.task_id:
-            return False
-        if record.checkpoint_seq_at_request != state.checkpoint_seq:
-            return False
-        if record.latest_checkpoint_at_request != state.latest_checkpoint:
-            return False
-        # Target-hash re-check: the workspace must not have changed under the
-        # approved action. Any drift (content, existence) invalidates it.
-        for target in record.targets:
-            full_path = (self._project_root / target.path).resolve()
-            current_hash = _hash_file_if_exists(full_path)
-            if current_hash != target.before_sha256:
-                return False
-        return True
+        from hancode.runtime.approval_request import approval_still_valid
+
+        return approval_still_valid(self._project_root, state, record)
 
     def _approval_commit_gate(
         self,
@@ -6377,35 +6364,6 @@ def _safe_structured_error(error: StructuredError | None) -> StructuredError | N
     )
 
 
-def _observation_for_context(observation: object) -> object:
-    to_dict = getattr(observation, "to_dict", None)
-    if not callable(to_dict):
-        return observation
-    try:
-        converted = to_dict()
-    except Exception as exc:
-        raise HanCodeError(
-            StructuredError(
-                error_code="context_observation_invalid",
-                message="Feedback observation could not be converted for the LLM context.",
-                phase="unknown",
-                denied_rule="context_observation_json_safe",
-                suggested_fix="Repair the feedback observation before retrying the task.",
-            )
-        ) from exc
-    if not isinstance(converted, Mapping):
-        raise HanCodeError(
-            StructuredError(
-                error_code="context_observation_invalid",
-                message="Feedback observation must expose a mapping representation.",
-                phase="unknown",
-                denied_rule="context_observation_json_safe",
-                suggested_fix="Repair the feedback observation before retrying the task.",
-            )
-        )
-    return _context_value(converted)
-
-
 def _context_value(value: object) -> object:
     if isinstance(value, Mapping):
         return {str(key): _context_value(item) for key, item in value.items()}
@@ -6945,9 +6903,9 @@ def _has_structured_learning_evidence(
 ) -> bool:
     if state.learning_contract_version is None:
         return False
-    from hancode.app.learning_service import LearningService
+    from hancode.app.learning_service import uses_learning_contract
 
-    return bool(LearningService().load_snapshot(project_root, task_id).requirements)
+    return uses_learning_contract(project_root, task_id)
 
 
 def _feedback_report_for_test_result(result: ToolResult) -> FeedbackReport:

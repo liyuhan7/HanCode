@@ -1,12 +1,10 @@
 # HanCode
 
-HanCode 是一个面向学生课程项目的 headless CLI Coding Agent Harness。它把 AI 辅助编码过程限制在**可追踪、可回退、可验证**的边界内：修改前建立 checkpoint，失败时回退，工具权限受控，凭据不明文回显，MockLLM demo 不依赖网络或真实 API。
-
-对外入口是命令行：确定性离线 MockLLM 演示、工作区初始化、任务生命周期与人工交互、交付物导出、凭据边界管理，以及交互式终端会话（TUI）。
+HanCode 是面向课程项目的编程助手。在终端描述需求，Pi 负责推理和连续对话，HanCode 负责文件权限、检查点、实际验证和课程记录。需要完整阶段验收时，可用 headless CLI 或 TUI 运行课程流程。
 
 ## 核心特性
 
-- **受控编码流程**：`spec -> plan -> code -> test -> review -> deliver` 固定阶段流程。
+- **完整课程模式**：`spec -> plan -> code -> test -> review -> deliver` 固定阶段流程。
 - **Workspace 分层隔离**：项目工作区与 `.hancode` 运行时状态分离。
 - **Phase Gate 阶段门禁**：未通过当前阶段不允许进入下一阶段。
 - **Tool Policy 与课程文件保护**：工具权限受控，课程业务文件受保护。
@@ -57,6 +55,31 @@ hancode --help
 hancode demo --provider mock
 ```
 
+### 直接编程
+
+从当前源码安装 HanCode，使用 Node.js 22.19+ 和 Pi SDK。已验证的组合是 Node.js 24.24.0 与 Pi 1.8.0。Python wheel 包含 TypeScript 入口，Pi 由 npm 单独安装。
+
+```powershell
+npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.8.0
+hancode init . --configure
+hancode
+```
+
+在配置界面选择 `openai_compatible`，填写支持流式工具调用的模型和服务地址，配置凭据、可写目录与项目测试命令。已有配置的项目可直接进入。若 SDK 不在全局 npm 目录，可用 `HANCODE_PI_SDK` 指定含有 `dist/index.js` 的 SDK 包绝对路径。
+
+| 场景 | 入口 |
+|---|---|
+| 连续对话 | `hancode` 或 `hancode code` |
+| 单次修改 | `hancode code "修复平均分计算并验证空输入"` |
+| 运行已导入需求的任务或继续已暂停的 Pi 任务 | `hancode code --task-id task-001` |
+| 查看最近修改、生成交付摘要或回退最近一次文件写入 | 对话中使用 `/diff`、`/report`、`/undo` |
+| 导出学习材料 | `hancode export --task task-001 --profile learning --out ./learning` |
+| 完整六阶段流程 | `hancode run "课程项目目标"` 或在 TUI 中使用 `/task 课程项目目标` |
+
+在 TUI 中使用 `/pause` 暂停，`/resume` 会根据任务记录恢复进度并重新确认命令。每轮对话单独记录一个任务。同一会话复用 Pi 进程和模型上下文，退出后仅保留本地任务记录。只读工具可并行执行，涉及写入、测试或构建的批次顺序执行。每次写入前建立文件检查点，回退时先核对文件版本。测试与构建会运行项目代码，请在可信项目中使用。确认测试命令后，本轮修复可重复执行同一命令。模型无法指定其他命令或直接运行 Shell。
+
+有代码改动时，必须通过项目测试及已配置的构建才能报告完成。未配置验证、拒绝执行或验证失败会显示阻断状态。任务完成不代表课程正式提交。学习记录使用真实需求、修改理由和测试结果，学生理解及反思留待本人确认。离线演示与完整课程模式无需安装 Pi。
+
 ### 运行 MockLLM demo
 
 MockLLM 不需要真实凭据、网络或远程模型：
@@ -78,7 +101,7 @@ hancode tui --project-root .
 
 ## 真实开发流程
 
-MockLLM demo 用于确定性验证；实际课程项目开发使用真实 Provider 走完整受控流程：
+使用真实模型前，先初始化工作区并配置 Provider。
 
 1. **初始化工作区**
 
@@ -106,11 +129,11 @@ MockLLM demo 用于确定性验证；实际课程项目开发使用真实 Provid
 
 4. **输入指令启动任务**
 
-   直接输入课程项目目标（如“分析课程作业要求并生成 SPEC.md”）；没有活动任务时普通文本会创建任务并立即启动 AgentLoop，也可以用 `/task <goal>` 显式指定。
+   选择 OpenAI 兼容模型后，首次输入普通文本启动 Pi，后续可直接追加需求。使用 `/code <goal>` 明确开始直接编程，使用 `/task <goal>` 启动完整课程流程。
 
 5. **进入受控流程**
 
-   之后沿 `spec -> plan -> code -> test -> review -> deliver` 推进，详见「课程项目流程」。需要澄清时任务暂停并请求输入（在 TUI 直接回答即自动恢复）；审批门命中时走显式审批 Modal。
+   完整课程模式沿 `spec -> plan -> code -> test -> review -> deliver` 推进，详见「课程项目流程」。需要澄清时任务暂停并请求输入（在 TUI 直接回答即自动恢复）；审批门命中时走显式审批 Modal。
 
 ## 当前可用命令
 

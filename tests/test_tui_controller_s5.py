@@ -246,6 +246,7 @@ def test_controller_allows_query_during_mutation_preserving_busy() -> None:
     )
     assert query is not None
     controller.begin_operation(query)
+    assert controller.state.current_request_id == mutation.request_id
     assert controller.state.busy is True  # mutation still busy
     assert controller.state.active_query == TuiOperationKind.SELECT_TASK.value
 
@@ -269,6 +270,7 @@ def test_controller_allows_query_during_mutation_preserving_busy() -> None:
     assert controller.state.busy is True
     assert controller.state.running_task_id == "task-001"
     assert controller.state.active_mutation == TuiOperationKind.RUN_TASK.value
+    assert controller.state.current_request_id == mutation.request_id
     # Query tracking is cleared
     assert controller.state.active_query is None
 

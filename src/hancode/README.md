@@ -1,6 +1,6 @@
 # `hancode` 源代码：Harness 内核与实现细节
 
-这里是 HanCode Harness 内核的 Python 实现目录。外层 `README.md` 只描述安装、运行与
+这里包含 Python 应用与 Pi SDK 的 TypeScript 入口。外层 `README.md` 只描述安装、运行与
 边界；本文件承载核心机制的实现组织、配置契约、机制演示与设计边界。
 
 ## 目录结构
@@ -8,7 +8,7 @@
 ```text
 src/hancode/
   core/             共享模型、错误、配置、状态、阶段、路由、运行时记忆模型与交付证据
-  runtime/          AgentLoop 主循环、engine 装配与 trace 观察
+  runtime/          Pi 会话桥接、课程 AgentLoop、engine 装配与 trace 观察
   policy/           路径分类、工具策略、课程文件保护与审批策略
   storage/          workspace、state、trace、checkpoint、approval、export、memory 持久化
   tooling/          ToolRegistry、文件工具、测试工具与默认装配
@@ -26,12 +26,29 @@ src/hancode/
 - Phase Gate：`spec -> plan -> code -> test -> review -> deliver` 阶段枚举与门禁（`core/phases.py`）。
 - Tool Policy：按 Phase、TaskState 与路径区域评估工具调用，默认拒绝越界或受保护写入（`policy/tool_policy.py`、`policy/path_policy.py`）。
 - 课程文件保护：课程文件与凭据文件不能通过普通 source write 修改（`policy/path_security.py`）。
-- Deterministic Feedback：将测试输出、工具结果、policy denial、解析错误转换为冻结、脱敏、受字节预算约束的 Observation；失败类别与纠正建议由固定规则表生成（`core/feedback.py`）。
+- Deterministic Feedback：将测试输出、工具结果、policy denial、解析错误转换为冻结、脱敏、受字节预算约束的 Observation；失败类别与纠正建议由固定规则表生成（`runtime/feedback.py`）。
 - Trace / Checkpoint / Rollback：连续 `seq`/`event_id` 追加脱敏 trace；创建与提交 SOURCE checkpoint，review 阶段可恢复最近 committed checkpoint；rollback 复核身份、路径、快照与 after hash，fail-closed（`storage/trace.py`、`storage/checkpoints.py`）。
 - 运行时记忆：按 task 持久化工具摘要与脱敏文件快照，跨 resume 恢复；失效历史可检索但不会冒充当前文件（`core/memory.py`、`storage/memory.py`）。
 - Knowledge Delivery：deliver 阶段生成 `DELIVERABLES.md` 与 `KNOWLEDGE.md`（`delivery_support/`）。
 
-## AgentLoop 主循环
+## 直接编程
+
+`app/code_session.py` 管理会话和每次请求的课程证据。Python 通过 `runtime/pi_bridge.py` 与 `runtime/pi_worker.mts` 的常驻 SDK 会话交换 JSON 行。模型只看到显式注册的工具，源码写入、审批、测试命令和阶段产物由 Python 管理。配置变化或回退后重建模型上下文。凭据通过子进程输入传递，SDK 使用内存中的凭据、设置和对话，不发现项目或个人扩展。
+
+### 接手时先读哪里
+
+修改日常编程体验时，先看 `tests/test_pi_session.py` 的两轮对话，再沿 `interfaces/code.py` → `CodeConversation.run` → `CodeTask.execute` 追一次工具调用。模型如何选工具由 Pi 处理。判断某次写入能否发生，读 `policy/tool_policy.py`、`policy/approval_policy.py` 和 `runtime/approval_request.py`。核实写入能否撤销，读 `storage/checkpoints.py`。
+
+| 需求 | 设计来源 | 今天的边界 |
+|---|---|---|
+| 工作区与任务状态 | [#1](https://github.com/liyuhan7/HanCode/pull/1) | 两个入口共享任务目录、状态和变更记录 |
+| 六阶段与失败恢复 | [#2](https://github.com/liyuhan7/HanCode/pull/2)、[#5](https://github.com/liyuhan7/HanCode/pull/5) | 课程模式仍要恢复阶段和旧任务。直接编程用 Pi 的工具循环，测试失败能在剩余预算内继续修复 |
+| 保护教师文件、回退改动 | [#3](https://github.com/liyuhan7/HanCode/pull/3)、[#4](https://github.com/liyuhan7/HanCode/pull/4)、`aa06f51` | 两种模式都执行路径检查和版本复核，暂停后从已提交的检查点和任务记录继续 |
+| 交付与演示 | [#6](https://github.com/liyuhan7/HanCode/pull/6)、[#7](https://github.com/liyuhan7/HanCode/pull/7)、`6b1f57f` | 交付查询只读，生成报告由显式操作触发。Mock 演示继续覆盖课程流程 |
+
+维护成本最高的是课程循环。单个 `runtime/agent_loop.py` 超过 7,700 行，理解一次重试需要同时追踪阶段、审批、失败记录与回退状态。日常编程无需经过这条路径。两个入口共享策略和存储，新增权限限制时要为两种入口各补一条回归测试。演示动作直接从 `demo_support/actions.py` 引用，避免在 runner 中维护第二套别名。
+
+## 完整课程流程的 AgentLoop
 
 `runtime/agent_loop.py` 固定执行 `context -> LLM -> parse -> policy -> tool -> feedback`
 的受控循环；`runtime/engine.py` 提供默认 filesystem 装配与测试/demo 注入；
@@ -53,13 +70,13 @@ src/hancode/
 ### Agent Loop 基础
 
 - `actions.py`：Action schema 和 ActionParser。
-- `llm.py`：可注入的 LLM 抽象与 MockLLM。
+- `providers/base.py`、`providers/mock.py`：可注入的 LLM 抽象与 MockLLM。
 - `agent_loop.py`：固定执行 `context -> LLM -> parse -> policy -> tool -> feedback`
 	的最小受控循环。
 
 ### Tool Governance
 
-- `tools.py`：统一 `ToolResult` 和确定性 `ToolRegistry` 分发。
+- `tooling/registry.py`：统一 `ToolResult` 和确定性 `ToolRegistry` 分发。
 - `file_tools.py`：带 project-root containment 和基础脱敏的文件读写、列表和文本搜索。
 - `path_policy.py`：将路径分类为 `protected`、`artifact`、`source` 或 `out_of_scope`。
 - `tool_policy.py`：依据 Phase、TaskState 和路径区域评估工具调用，默认拒绝越界或
@@ -299,9 +316,10 @@ hancode task resume task-001 --project-root .
 → Agent 请求澄清时暂停并聚焦输入框 → 直接回答，自动 resume → 查看产物与最终状态
 ```
 
-- 直接输入自然语言目标会创建并运行任务；任务等待输入时，输入内容作为回答并自动 resume。
+- 配置 OpenAI 兼容模型后，可通过 `/code <goal>` 开始直接编程。初始界面和直接编程会话支持直接输入需求。用 `/task <goal>` 进入完整课程模式。
+- 课程任务等待输入时，输入内容作为回答并自动 resume。
   任务等待批准时，明文输入不会决策，必须使用 `/approve` 或 `/reject`。
-- Slash 命令：`/task <goal>`、`/tasks`、`/use <task-id>`、`/run`、`/resume`、`/approve`、
+- Slash 命令：`/task <goal>`、`/code <goal>`、`/tasks`、`/use <task-id>`、`/run`、`/pause`、`/resume`、`/approve`、
   `/reject <理由>`、`/status`、`/diff [task|latest] [path]`、`/test`、`/checkpoints`、
   `/delivery`、`/trace [event-id]`、`/artifacts`、`/open <name>`、`/export <directory>`、
   `/build`、`/rollback`、`/view focus|inspect`、`/theme dark|light`、`/clear`、`/help`、`/quit`。

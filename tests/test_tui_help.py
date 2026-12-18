@@ -26,7 +26,8 @@ def test_help_overlay_opens_filters_and_closes(tmp_path: Path) -> None:
             assert isinstance(app.screen, HelpScreen)
             assert app.screen.query_one("#tui-help-categories")
             commands_widget = app.screen.query_one("#tui-help-commands", ListView)
-            assert len(commands_widget.children) == 6
+            assert len(commands_widget.children) == 7
+            assert "/code <goal>" in _command_text(commands_widget.children[1])
             assert "/task <goal>" in _command_text(commands_widget.children[0])
             title = app.screen.query_one("#tui-help-section-title", Static)
             assert "快速开始" in str(title.render())

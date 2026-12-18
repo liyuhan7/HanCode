@@ -18,13 +18,14 @@ from hancode.app.task_service import TaskService
 from hancode.app.approval_service import ApprovalService
 from hancode.app.credentials import CredentialProvider
 from hancode.core.models import TaskStatus
+from hancode.storage.export import ExportProfile
 from hancode.demo_support.runner import run_packaged_mock_demo
 from hancode.core.errors import HanCodeError, StructuredError
 
 
 app = typer.Typer(
     add_completion=False,
-    no_args_is_help=True,
+    invoke_without_command=True,
     help="HanCode deterministic Coding Agent Harness.",
 )
 auth_app = typer.Typer(
@@ -51,6 +52,39 @@ config_service = ConfigService()
 task_service = TaskService()
 interaction_service = InteractionService()
 delivery_service = DeliveryService()
+
+
+@app.callback()
+def main(ctx: typer.Context) -> None:
+    """Open an interactive coding session when run from a terminal."""
+    if ctx.invoked_subcommand is None:
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            _start_code(Path("."), None, None)
+        else:
+            typer.echo(ctx.get_help())
+
+
+@app.command("code")
+def code_command(
+    goal: str | None = typer.Argument(None, help="Omit to keep a continuous session."),
+    project_root: Path = typer.Option(Path("."), "--project-root"),
+    task_id: str | None = typer.Option(None, "--task-id", help="Use an unstarted task or resume a paused Pi task."),
+) -> None:
+    """Code directly with Pi and HanCode course protections."""
+    _start_code(project_root, goal, task_id)
+
+
+def _start_code(project_root: Path, goal: str | None, task_id: str | None) -> None:
+    from hancode.interfaces.code import code
+    try:
+        raise typer.Exit(code(project_root, goal, task_id))
+    except HanCodeError as exc:
+        raise typer.Exit(_handle_error(exc)) from None
+    except (OSError, UnicodeError) as exc:
+        raise typer.Exit(_handle_error(_cli_error(
+            "code_session_failed", f"Code session failed ({type(exc).__name__}).",
+            "Check Node, SDK installation and project permissions.",
+        ))) from None
 
 
 @app.command()
@@ -276,13 +310,18 @@ def auth_clear(
 def export_command(
     task: str = typer.Option(..., "--task", help="Task ID to export."),
     out: Path = typer.Option(..., "--out", help="New output directory."),
+    profile: ExportProfile | None = typer.Option(None, "--profile", help="Export audience."),
     project_root: Path = typer.Option(
         Path("."), "--project-root", help="Project root containing .hancode."
     ),
 ) -> None:
     """Export state-declared task delivery artifacts."""
     try:
-        result = delivery_service.export(project_root, task, out)
+        result = (
+            delivery_service.export(project_root, task, out)
+            if profile is None
+            else delivery_service.export_profile(project_root, task, out, profile)
+        )
         _emit({"command": "export", "status": "completed", **result.to_dict()})
     except HanCodeError as exc:
         raise typer.Exit(_handle_error(exc)) from None

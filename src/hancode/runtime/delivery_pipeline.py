@@ -36,7 +36,7 @@ from hancode.delivery_support.result import (
     _write_artifact,
 )
 from hancode.runtime.feedback import FeedbackReport
-from hancode.core.state import TaskState, load_state
+from hancode.core.state import TaskState, load_state, reconcile_state
 from hancode.storage.delivery_evidence import DeliveryEvidenceStore
 from hancode.tooling.file_tools import redact_text
 
@@ -216,13 +216,13 @@ class DeliveryPipeline:
     # finalize — DELIVERABLES.md + DeliveryResult
     # ------------------------------------------------------------------
 
-    def finalize(
+    def evaluate(
         self,
         task_root: Path,
         task_id: str,
     ) -> DeliveryResult:
         evidence = self._store.load(task_root) or _empty_evidence(task_id)
-        state = load_state(task_root)
+        state = reconcile_state(task_root, load_state(task_root))
         project_root = task_root.resolve().parents[2]
         config = load_config(project_root, task_id)
         blockers = _delivery_blockers(
@@ -231,6 +231,22 @@ class DeliveryPipeline:
             build_required=config.build_command is not None,
         )
         status = _delivery_status(state, blockers)
+        return DeliveryResult(
+            task_id=evidence.task_id,
+            requirements=evidence.requirements,
+            knowledge_items=evidence.knowledge_items,
+            review_risks=evidence.review_risks,
+            latest_test_report_sha256=evidence.latest_test_report_sha256,
+            latest_diff_sha256=evidence.latest_diff_sha256,
+            latest_build_status=evidence.latest_build_status,
+            status=status,
+            blockers=blockers,
+        )
+
+    def finalize(self, task_root: Path, task_id: str) -> DeliveryResult:
+        result = self.evaluate(task_root, task_id)
+        state = load_state(task_root)
+        status, blockers = result.status, result.blockers
         digest_coverage = tuple(
             RequirementCoverage(
                 requirement_id=item.requirement_id,
@@ -239,7 +255,7 @@ class DeliveryPipeline:
                 risk=item.risk,
                 is_core=item.is_core,
             )
-            for item in evidence.requirements
+            for item in result.requirements
         )
         coverage_digest = _coverage_digest(digest_coverage)
         artifacts = dict(state.artifacts)
@@ -271,17 +287,6 @@ class DeliveryPipeline:
                 status=status,
                 delivery_coverage_digest=coverage_digest,
             ),
-        )
-        result = DeliveryResult(
-            task_id=evidence.task_id,
-            requirements=evidence.requirements,
-            knowledge_items=evidence.knowledge_items,
-            review_risks=evidence.review_risks,
-            latest_test_report_sha256=evidence.latest_test_report_sha256,
-            latest_diff_sha256=evidence.latest_diff_sha256,
-            latest_build_status=evidence.latest_build_status,
-            status=status,
-            blockers=blockers,
         )
         self._store.save(task_root, result)
         return result

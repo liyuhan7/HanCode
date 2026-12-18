@@ -30,7 +30,8 @@ HELP_SECTIONS = (
         "quickstart",
         "快速开始",
         (
-            HelpCommand("/task <goal>", "创建并运行一个任务"),
+            HelpCommand("/task <goal>", "运行完整课程流程"),
+            HelpCommand("/code <goal>", "使用 Pi 直接编程，继续当前对话"),
             HelpCommand("/tasks", "查看任务列表"),
             HelpCommand("/use <id>", "切换当前任务"),
             HelpCommand("/run", "运行当前任务"),

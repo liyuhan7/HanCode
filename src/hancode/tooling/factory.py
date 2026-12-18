@@ -162,14 +162,15 @@ def build_default_tool_registry(
     config: HanCodeConfig,
     *,
     run_tests_tool: RunTestsTool | None = None,
+    project_only: bool = False,
 ) -> ToolRegistry:
     registry = ToolRegistry()
     project_root = config.project_root
     task_root = config.task_root
 
-    registry.register("read_file", partial(read_file, project_root))
-    registry.register("list_files", partial(list_files, project_root))
-    registry.register("search_text", partial(search_text, project_root))
+    registry.register("read_file", partial(read_file, project_root, project_only=project_only))
+    registry.register("list_files", partial(list_files, project_root, project_only=project_only))
+    registry.register("search_text", partial(search_text, project_root, project_only=project_only))
     registry.register("write_file", partial(write_file, project_root))
     registry.register("edit_file", partial(edit_file, project_root))
     registry.register(

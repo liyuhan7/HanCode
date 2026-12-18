@@ -29,6 +29,7 @@ from hancode.tooling.file_tools import redact_text
 _ARTIFACT_ALLOW_LIST = (
     "SPEC.md",
     "PLAN.md",
+    "IMPLEMENTATION.md",
     "TEST_REPORT.md",
     "REVIEW.md",
     "KNOWLEDGE.md",
@@ -60,7 +61,7 @@ class InspectionService:
         task_id: str,
         *,
         after_seq: int = 0,
-        limit: int = 200,
+        limit: int | None = 200,
     ) -> TracePage:
         if after_seq < 0:
             raise _inspection_error(
@@ -68,7 +69,7 @@ class InspectionService:
                 "The after_seq cursor must be non-negative.",
                 "Pass a non-negative after_seq value.",
             )
-        if limit <= 0:
+        if limit is not None and limit <= 0:
             raise _inspection_error(
                 "inspection_limit_invalid",
                 "The page limit must be positive.",
@@ -89,7 +90,7 @@ class InspectionService:
         all_events = _read_all_events(trace_file, task_id)
         newer = [event for event in all_events if event.seq > after_seq]
         page = newer[:limit]
-        has_more = len(newer) > limit
+        has_more = limit is not None and len(newer) > limit
         next_seq = page[-1].seq if page and has_more else None
         return TracePage(events=tuple(page), next_seq=next_seq, has_more=has_more)
 

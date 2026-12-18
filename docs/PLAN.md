@@ -3576,3 +3576,9 @@ HanCode MVP 完成必须同时满足：
 * 结构化错误：`task_description_file_unreadable`、`task_description_file_invalid_encoding`。
 * 测试：`tests/test_task_description_import.py`；全量 `1819 passed, 15 skipped`；`ruff check`、`mypy src` 通过。
 * 非目标：不做 docx/PDF 解析、不做项目级合并、不调整 tool policy 保护范围。
+
+## 直接编程与课程交付
+
+- 目标是缩短从提交需求到获得已验证代码的时间。保留完整课程流程与离线演示，直接编程采用常驻 Pi SDK 会话。
+- 先验证模型工具协议，再接入路径策略、审批、检查点、配置命令、学习证据及 CLI/TUI。独立读取并发执行，写入按顺序执行。
+- 验收覆盖首次输入、连续追问、工具拒绝、中途干预、复测、回退、查询无副作用、交付摘要一致性和安装包。离线验证使用本地脚本化模型服务，不依赖真实密钥。

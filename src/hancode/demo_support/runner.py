@@ -25,7 +25,6 @@ from hancode.storage.approvals import ApprovalStore
 from hancode.tooling.registry import ToolRegistry, ToolResult
 from hancode.storage.trace import TraceEvent, append_trace
 from hancode.storage.workspace import init_project_workspace, init_task_workspace
-from hancode.demo_support import actions as _demo_actions
 from hancode.demo_support.actions import (
     build_finish_actions,
     build_first_actions,
@@ -35,13 +34,9 @@ from hancode.demo_support.actions import (
     build_retry_actions,
 )
 from hancode.demo_support.fixture import (
-    DEMO_FIXTURE_DIGESTS,
-    PACKAGED_FIXTURE_ROOT,
     copy_packaged_fixture,
     configure_demo,
     fixture_error,
-    fixture_digest,
-    is_link,
     validate_fixture,
 )
 
@@ -52,25 +47,6 @@ _TEST_TIMEOUT_SECONDS = 2
 _MEMORY_DEMO_PATH = "src/calculator.py"
 _MEMORY_DEMO_INITIAL_ID = "mem-000001"
 _MEMORY_DEMO_V2_ID = "mem-000005"
-
-_FIXTURE_DIGESTS = DEMO_FIXTURE_DIGESTS
-_PACKAGED_FIXTURE_ROOT = PACKAGED_FIXTURE_ROOT
-_artifact_path = _demo_actions._artifact_path
-_finish = _demo_actions._finish
-_run_tests = _demo_actions._run_tests
-_source = _demo_actions._source
-_write = _demo_actions._write
-_write_artifact = _demo_actions._write_artifact
-_first_actions = build_first_actions
-_retry_actions = build_retry_actions
-_recovery_actions = build_recovery_actions
-_finish_actions = build_finish_actions
-_delivery_actions = build_delivery_actions
-_validate_fixture = validate_fixture
-_fixture_digest = fixture_digest
-_configure_demo = configure_demo
-_is_link = is_link
-_copy_packaged_fixture = copy_packaged_fixture
 
 
 class _DemoMockLLM(MockLLM):

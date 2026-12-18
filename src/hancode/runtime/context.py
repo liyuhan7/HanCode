@@ -1089,10 +1089,6 @@ def _project_structure(config: HanCodeConfig, project_root: Path) -> str:
     return _canonical_json({"writable_roots": _writable_root_paths(config, project_root)})
 
 
-def _writable_roots(config: HanCodeConfig, project_root: Path) -> str:
-    return _canonical_json(_writable_root_paths(config, project_root))
-
-
 def _writable_root_paths(config: HanCodeConfig, project_root: Path) -> list[str]:
     roots: list[str] = []
     for writable_root in config.writable_roots:

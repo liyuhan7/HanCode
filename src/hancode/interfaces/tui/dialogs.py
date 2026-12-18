@@ -136,4 +136,48 @@ def _approval_copy(category: str, tool_name: str) -> tuple[str, str, str, str]:
     return (f"确认操作：{tool_name}", "允许本次操作", "拒绝本次操作", "稍后处理")
 
 
-__all__ = ["ApprovalDialog", "RollbackDialog", "RejectionReasonDialog"]
+__all__ = [
+    "ApprovalDialog",
+    "CodeApprovalDialog",
+    "RollbackDialog",
+    "RejectionReasonDialog",
+]
+
+
+class CodeApprovalDialog(ModalScreen[bool]):
+    """Confirm only the action snapshot held by the current coding worker."""
+
+    BINDINGS = [("y", "approve", "允许"), ("n,escape", "deny", "拒绝")]
+    DEFAULT_CSS = """
+    CodeApprovalDialog { align: center middle; }
+    CodeApprovalDialog > Vertical {
+        width: 85%; height: 75%; background: $surface;
+        border: round $primary; padding: 1 2;
+    }
+    CodeApprovalDialog VerticalScroll { height: 1fr; }
+    CodeApprovalDialog Horizontal { height: 3; }
+    """
+
+    def __init__(self, preview: str) -> None:
+        super().__init__()
+        self.preview = preview
+
+    def compose(self) -> ComposeResult:
+        from textual.containers import VerticalScroll
+
+        with Vertical():
+            yield Static("确认编程操作", markup=False)
+            with VerticalScroll():
+                yield Static(self.preview, markup=False)
+            with Horizontal():
+                yield Button("拒绝 [N]", id="code-deny")
+                yield Button("允许 [Y]", id="code-approve", variant="primary")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.dismiss(event.button.id == "code-approve")
+
+    def action_approve(self) -> None:
+        self.dismiss(True)
+
+    def action_deny(self) -> None:
+        self.dismiss(False)

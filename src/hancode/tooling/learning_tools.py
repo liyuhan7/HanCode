@@ -230,9 +230,9 @@ def _record_s14_knowledge(
 
 
 def _has_learning_evidence(project_root: Path, task_id: str) -> bool:
-    from hancode.app.learning_service import LearningService
+    from hancode.app.learning_service import uses_learning_contract
 
-    return bool(LearningService().load_snapshot(project_root, task_id).requirements)
+    return uses_learning_contract(project_root, task_id)
 
 
 def _parse_requirements(requirements: object) -> list[Mapping[str, object]] | None:

@@ -20,6 +20,7 @@ _MAX_INPUT_CHARS = 8192
 _COMMANDS: dict[str, tuple[int, int | None, str]] = {
     "help": (0, 0, ""),
     "task": (1, None, "tui_goal_required"),
+    "code": (1, None, "tui_goal_required"),
     "tasks": (0, 0, ""),
     "use": (1, 1, "tui_task_id_required"),
     "run": (0, 0, ""),
@@ -49,6 +50,7 @@ _ARTIFACT_NAMES = frozenset(
     {
         "SPEC.md",
         "PLAN.md",
+        "IMPLEMENTATION.md",
         "TEST_REPORT.md",
         "REVIEW.md",
         "KNOWLEDGE.md",
@@ -152,14 +154,14 @@ def parse_command(raw: str) -> TuiCommand | TuiCommandError:
             f"/{name} received too many arguments.",
             "Remove the extra arguments.",
         )
-    if name == "task":
+    if name in {"task", "code"}:
         # Preserve the whole goal (possibly multi-word) as one argument.
-        goal = body[len("task") :].strip()
+        goal = body[len(name) :].strip()
         if (goal.startswith('"') and goal.endswith('"')) or (
             goal.startswith("'") and goal.endswith("'")
         ):
             goal = goal[1:-1]
-        return TuiCommand(name="task", args=(goal,))
+        return TuiCommand(name=name, args=(goal,))
 
     if name == "diff" and args and args[0] not in {"task", "latest"}:
         return TuiCommandError(
@@ -171,7 +173,7 @@ def parse_command(raw: str) -> TuiCommand | TuiCommandError:
         return TuiCommandError(
             "tui_artifact_name_invalid",
             "The artifact name is not allow-listed.",
-            "Open one of SPEC.md, PLAN.md, TEST_REPORT.md, REVIEW.md, KNOWLEDGE.md, or DELIVERABLES.md.",
+            "Open one of SPEC.md, PLAN.md, IMPLEMENTATION.md, TEST_REPORT.md, REVIEW.md, KNOWLEDGE.md, or DELIVERABLES.md.",
         )
     if name == "view" and args[0] not in {"focus", "inspect"}:
         return TuiCommandError(

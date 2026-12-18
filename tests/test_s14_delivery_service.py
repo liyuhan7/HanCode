@@ -84,3 +84,33 @@ def test_evaluate_learning_marks_legacy_task_unverified(tmp_path: Path) -> None:
 
     assert result.submission_eligible is False
     assert result.learning_contract_status == "legacy_unverified"
+
+
+def test_get_result_preserves_created_task(tmp_path: Path) -> None:
+    from hancode.core.state import load_state
+    init_project_workspace(tmp_path, "project", "course", "task")
+    root = init_task_workspace(tmp_path, "task-001")
+    state = load_state(root)
+    assert DeliveryService().get_result(tmp_path, "task-001").status == TaskStatus.BLOCKED
+    assert load_state(root) == state
+    assert not (root / "DELIVERABLES.md").exists()
+
+
+def test_tui_and_final_delivery_agree_on_structured_evidence(tmp_path: Path) -> None:
+    from hancode.app.delivery_inspection_service import DeliveryInspectionService
+    root = _covered_task(tmp_path)
+    final = DeliveryService().finalize(root, "task-001")
+    summary = DeliveryInspectionService().read_delivery_summary(root, "task-001")
+    assert summary.status == final.status.value == "completed"
+    assert summary.blockers == final.blockers
+    assert summary.export_ready
+    assert summary.requirements[0].status.value == "covered"
+
+
+def test_rollback_invalidates_learning_delivery(tmp_path: Path) -> None:
+    from dataclasses import replace
+    from hancode.core.state import load_state, save_state
+    root = _covered_task(tmp_path)
+    task = root / ".hancode/tasks/task-001"
+    save_state(task, replace(load_state(task), rollback_done=True))
+    assert not DeliveryService().evaluate_learning(root, "task-001").submission_eligible

@@ -208,6 +208,7 @@ def test_run_operation_finished_applies_result_through_controller(tmp_path: Path
     assert app.controller.state.busy is False
     assert app.controller.state.active_task is not None
     assert app.controller.state.active_task.status is TaskStatus.COMPLETED
+    assert app.controller.state.active_task in app.controller.state.tasks
 
 
 def test_operation_failed_clears_active_request_via_controller(tmp_path: Path) -> None:
@@ -271,7 +272,8 @@ def test_waiting_approval_query_starts_after_task_list_refresh(
     calls: list[str] = []
     monkeypatch.setattr(app.controller, "apply_result", lambda _result: True)
     monkeypatch.setattr(app, "_refresh_phase_bar", lambda: None)
-    monkeypatch.setattr(app, "_refresh_task_list_data_only", lambda: calls.append("list"))
+    monkeypatch.setattr(app, "_refresh_task_list", lambda: calls.append("list"))
+    monkeypatch.setattr(app, "_refresh_task_list_data_only", lambda: calls.append("reread"))
     monkeypatch.setattr(app, "_reflect_waiting_input", lambda: calls.append("approval"))
 
     app.on_operation_finished(
@@ -284,7 +286,8 @@ def test_waiting_approval_query_starts_after_task_list_refresh(
             )
         )
     )
-    assert calls == ["list"]
+    assert calls == ["list", "approval"]
+    calls.clear()
 
     app.on_operation_finished(
         OperationFinished(

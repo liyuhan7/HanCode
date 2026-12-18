@@ -30,6 +30,19 @@ jobs:
           uv run ruff check src tests
           uv run mypy src
 
+      - name: Set up Node for Pi
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Test Pi SDK against the local scripted provider
+        env:
+          HANCODE_PI_TEST: "1"
+          HANCODE_RUN_PROVIDER_SMOKE: "0"
+        run: |
+          npm install --global --ignore-scripts @earendil-works/pi-coding-agent@1.8.0
+          uv run pytest tests/test_pi_session.py
+
       - name: Build and smoke test distribution
         run: |
           uv build

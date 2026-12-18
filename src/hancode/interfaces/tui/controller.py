@@ -72,7 +72,6 @@ _MUTATIONS = frozenset(
         TuiOperationKind.EXPORT,
     }
 )
-_QUERIES = frozenset(kind for kind in TuiOperationKind if kind not in _MUTATIONS)
 _TASK_REQUIRED = frozenset(
     kind
     for kind in TuiOperationKind
@@ -151,7 +150,7 @@ class TuiSessionController:
                     "当前没有选中的任务。",
                     "先选择或创建一个任务。",
                 )
-        if intent.kind in _MUTATIONS and task_id != self._state.active_task_id:
+        if intent.kind in _MUTATIONS and intent.kind in _TASK_REQUIRED and task_id != self._state.active_task_id:
             return self._reject(
                 "tui_task_not_active",
                 "只能操作当前选中的任务。",
@@ -213,7 +212,7 @@ class TuiSessionController:
             self._active_query_request_id = operation.request_id
             self._state = replace(
                 self._state,
-                current_request_id=operation.request_id,
+                current_request_id=self._active_request_id or operation.request_id,
                 active_query=operation.kind.value,
                 last_error=None,
             )
@@ -281,7 +280,9 @@ class TuiSessionController:
                 self._state = self._with_active_summary(value)
         elif kind is TuiOperationKind.RUN_TASK:
             if isinstance(value, AgentRunResult):
-                self._state = self._with_active_summary(TaskSummary.from_state(value.final_state))
+                value = TaskSummary.from_state(value.final_state)
+            if isinstance(value, TaskSummary):
+                self._state = self._with_active_summary(value, add_to_tasks=True)
         elif kind is TuiOperationKind.READ_ARTIFACT:
             from hancode.app.inspection_service import ArtifactPreview
 
@@ -421,7 +422,7 @@ class TuiSessionController:
             self._active_query_request_id = None
             self._state = replace(
                 self._state,
-                current_request_id=None,
+                current_request_id=self._active_request_id,
                 active_query=None,
             )
         else:

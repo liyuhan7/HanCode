@@ -11,6 +11,8 @@ Task Worker runs at a time (the controller's ``busy`` flag guards this).
 
 from __future__ import annotations
 from typing import cast
+from concurrent.futures import Future
+from time import monotonic
 
 from pathlib import Path
 
@@ -28,6 +30,7 @@ from hancode.app.recovery_service import RecoveryService, RecoverySummary, Rollb
 from hancode.app.task_service import TaskService
 from hancode.runtime.pause import PauseToken
 from hancode.app.task_models import TaskSummary
+from hancode.core.config import load_config
 from hancode.core.errors import HanCodeError, StructuredError
 from hancode.core.models import TaskStatus
 from hancode.interfaces.tui.commands import (
@@ -39,7 +42,7 @@ from hancode.interfaces.tui.commands import (
 )
 from hancode.interfaces.tui.command_actions import available_actions
 from hancode.interfaces.tui.controller import TuiSessionController
-from hancode.interfaces.tui.dialogs import ApprovalDialog, RejectionReasonDialog, RollbackDialog
+from hancode.interfaces.tui.dialogs import CodeApprovalDialog, ApprovalDialog, RejectionReasonDialog, RollbackDialog
 from hancode.interfaces.tui.help import HelpScreen
 from hancode.interfaces.tui.messages import (
     OperationFailed,
@@ -102,6 +105,36 @@ class _WorkerTraceObserver:
     def __init__(self, app: "HanCodeTuiApp", request_id: str) -> None:
         self._app = app
         self._request_id = request_id
+
+        self._reply = ""
+        self._last_update = 0.0
+
+    def confirm(self, preview: str) -> bool:
+        answer: Future[bool] = Future()
+
+        def ask() -> None:
+            if self._app._pause_request_id != self._request_id:
+                answer.set_result(False)
+                return
+            self._app.push_screen(CodeApprovalDialog(preview), lambda ok: answer.set_result(bool(ok)))
+
+        self._app.call_from_thread(ask)
+        while self._app.is_running and not get_current_worker().is_cancelled:
+            try:
+                return answer.result(timeout=0.2)
+            except TimeoutError:
+                continue
+        return False
+
+    def on_delta(self, text: str) -> None:
+        self._reply += text
+        if monotonic() - self._last_update >= 0.08:
+            self.flush_reply()
+
+    def flush_reply(self) -> None:
+        if self._reply:
+            self._last_update = monotonic()
+            self._app.call_from_thread(self._app.show_code_reply, self._request_id, self._reply)
 
     def on_trace(self, event: TraceEvent) -> None:
         self._app.call_from_thread(self._app.post_message, TraceArrived(event))
@@ -179,6 +212,8 @@ class HanCodeTuiApp(App[None]):
         self._approval_modal_open = False
         self._rollback_modal_open = False
         self._drawer_requested = False
+        self._reply_text = ""
+        self._direct_task: str | None = None
         self._config_service = config_service or ConfigService()
         self._intervention_service = intervention_service or InterventionService()
         self._active_pause_token: PauseToken | None = None
@@ -192,6 +227,16 @@ class HanCodeTuiApp(App[None]):
             inspection_service=inspection_service,
             recovery_service=recovery_service,
         )
+
+    def on_unmount(self) -> None:
+        if self._active_pause_token:
+            self._active_pause_token.request()
+        self.controller.executor.conversation.close()
+
+    def show_code_reply(self, request_id: str, text: str) -> None:
+        if self._pause_request_id == request_id:
+            self._reply_text = text
+            self._render_activity_views()
 
     def on_mount(self) -> None:
         self.push_screen(MainScreen(project_root=self._project_root), self._on_ready)
@@ -271,6 +316,8 @@ class HanCodeTuiApp(App[None]):
             self.start_run(resume=True)
         elif command.name == "pause":
             self.request_pause()
+        elif command.name == "code":
+            self._create_and_run(command.args[0], direct=True)
         elif command.name == "task":
             self._create_and_run(command.args[0])
         elif command.name == "use":
@@ -319,6 +366,15 @@ class HanCodeTuiApp(App[None]):
 
     def _handle_plain_text(self, text: str) -> None:
         state = self.controller.state
+        if (not state.busy and not state.pending_approval_id and not state.pending_interaction_id
+            and (state.active_task_id is None or state.active_task_id == self._direct_task)):
+            try:
+                direct = load_config(self._project_root).llm_provider == "openai_compatible"
+            except HanCodeError:
+                direct = False
+            if direct:
+                self._create_and_run(text, direct=True)
+                return
         intent = classify_plain_text(
             text,
             has_active_task=state.active_task_id is not None,
@@ -396,7 +452,7 @@ class HanCodeTuiApp(App[None]):
             return
         self._run_query_worker(operation)
 
-    def _create_and_run(self, goal: str) -> None:
+    def _create_and_run(self, goal: str, *, direct: bool = False) -> None:
         if not self.controller.can_mutate():
             self._notify("任务正在运行，请稍后。")
             return
@@ -404,8 +460,9 @@ class HanCodeTuiApp(App[None]):
         if summary is None:
             return
         summary = cast(TaskSummary, summary)
+        self._direct_task = summary.task_id if direct else None
+        self._reply_text = ""
         self.controller.set_active_summary(summary)
-        self._refresh_task_list_data_only()
         self.start_run(resume=False)
 
     def _select(self, task_id: str) -> None:
@@ -435,6 +492,7 @@ class HanCodeTuiApp(App[None]):
         operation = self.controller.dispatch(
             TuiIntent(
                 kind=TuiOperationKind.RUN_TASK,
+                direct=task_id == self._direct_task,
                 task_id=task_id,
                 resume=resume,
             )
@@ -600,6 +658,8 @@ class HanCodeTuiApp(App[None]):
         )
         if summary is None:
             return
+        self.controller.executor.conversation.close()
+        self._reply_text = ""
         summary = cast(RecoverySummary, summary)
         self._notify(
             f"Rolled back to {summary.checkpoint_id} · {len(summary.restored_files)} files restored"
@@ -807,6 +867,8 @@ class HanCodeTuiApp(App[None]):
         try:
             for feed in self.screen.query(ActivityFeed):
                 feed.update_groups(groups)
+                if self._reply_text and self.controller.state.active_task_id == self._direct_task:
+                    feed.write(self._reply_text)
             for log in self.screen.query(ActivityLog):
                 log.clear()
                 for event in events:
@@ -873,7 +935,11 @@ class HanCodeTuiApp(App[None]):
         trace_observer: _WorkerTraceObserver | None = None,
         pause_token: PauseToken | None = None,
     ) -> None:
-        """Execute one operation and publish only request-scoped messages."""
+        """Apply the final result on the UI thread before the worker reports completion.
+
+        Enqueuing a second message here lets a waiting user answer while the
+        controller still considers the previous mutation busy.
+        """
 
         def _body() -> None:
             worker = get_current_worker()
@@ -897,26 +963,28 @@ class HanCodeTuiApp(App[None]):
                             trace_observer=trace_observer,
                         )
                     )
+                if trace_observer and operation.direct:
+                    trace_observer.flush_reply()
             except TuiOperationError as exc:
                 if not worker.is_cancelled:
-                    self.call_from_thread(self.post_message, OperationFailed(exc))
+                    self.call_from_thread(self.on_operation_failed, OperationFailed(exc))
                 return
             except HanCodeError as exc:
                 if not worker.is_cancelled:
                     self.call_from_thread(
-                        self.post_message,
+                        self.on_operation_failed,
                         OperationFailed(_operation_error(operation, exc.structured_error)),
                     )
                 return
             except Exception:
                 if not worker.is_cancelled:
                     self.call_from_thread(
-                        self.post_message,
+                        self.on_operation_failed,
                         OperationFailed(_operation_error(operation, _tui_internal_error())),
                     )
                 return
             if not worker.is_cancelled:
-                self.call_from_thread(self.post_message, OperationFinished(result))
+                self.call_from_thread(self.on_operation_finished, OperationFinished(result))
 
         self.run_worker(_body, thread=True, exclusive=exclusive, group=group)
 
@@ -945,9 +1013,12 @@ class HanCodeTuiApp(App[None]):
         kind = message.result.kind
         if kind is TuiOperationKind.RUN_TASK:
             self._clear_pause_token(message.result.request_id)
+            # The result already contains persisted state. Reopening state.json
+            # for every task can race the next answer's atomic replace on Windows.
             self._refresh_phase_bar()
-            self._refresh_task_list_data_only()
+            self._refresh_task_list()
             self._refresh_header()
+            self._reflect_waiting_input()
         elif kind is TuiOperationKind.LIST_TASKS:
             self._refresh_task_list()
             self._reflect_waiting_input()
@@ -955,6 +1026,10 @@ class HanCodeTuiApp(App[None]):
                 self._drawer_requested = False
                 self.push_screen(TaskDrawer(self.controller.state.tasks), self._on_task_drawer_result)
         elif kind is TuiOperationKind.SELECT_TASK:
+            state = self.controller.state
+            if state.trace_events and state.trace_events[-1].event_type == "code_paused":
+                self._direct_task = state.active_task_id
+                self._reply_text = ""
             self._rerender_activity()
             self._refresh_phase_bar()
             self._refresh_header()
@@ -1316,9 +1391,6 @@ class HanCodeTuiApp(App[None]):
 
     # -- widget refresh helpers -----------------------------------------
 
-    def _refresh_activity(self) -> None:
-        self._render_activity_views()
-
     def _refresh_phase_bar(self) -> None:
         try:
             from hancode.interfaces.tui.widgets.phase_bar import PhaseBar
@@ -1327,14 +1399,6 @@ class HanCodeTuiApp(App[None]):
         except Exception:
             return
         bar.update_summary(self.controller.state.active_task)
-
-    def _refresh_task_list_data(self) -> None:
-        """Refresh the task list data from TaskService and update the ListView."""
-        try:
-            self.controller.refresh_tasks()
-        except HanCodeError:
-            return
-        self._refresh_task_list()
 
     def _refresh_task_list(self) -> None:
         """Update task labels in-place to avoid Textual layout cascade."""

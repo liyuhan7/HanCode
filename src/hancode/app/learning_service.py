@@ -1019,3 +1019,12 @@ def _reference_invalid(message: str) -> HanCodeError:
 
 
 __all__ = ["LearningService"]
+
+def uses_learning_contract(project_root: Path, task_id: str) -> bool:
+    """Existing unversioned tasks stay on the legacy route until explicitly migrated."""
+    from hancode.core.state import load_state
+
+    state = load_state(task_path(project_root, task_id))
+    return state.learning_contract_version is not None and bool(
+        LearningService().load_snapshot(project_root, task_id).requirements
+    )

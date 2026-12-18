@@ -18,6 +18,7 @@ from hancode.storage.workspace import task_path
 _EXPORT_ARTIFACTS = (
     "SPEC.md",
     "PLAN.md",
+    "IMPLEMENTATION.md",
     "TEST_REPORT.md",
     "REVIEW.md",
     "KNOWLEDGE.md",
@@ -29,17 +30,6 @@ class ExportProfile(str, Enum):
     SUBMISSION = "submission"
     LEARNING = "learning"
     AUDIT = "audit"
-
-
-_LEARNING_ARTIFACTS = (
-    "SPEC.md",
-    "PLAN.md",
-    "IMPLEMENTATION.md",
-    "TEST_REPORT.md",
-    "REVIEW.md",
-    "KNOWLEDGE.md",
-    "DELIVERABLES.md",
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -323,7 +313,7 @@ def _stage_learning(
     decision: object,
 ) -> dict[str, bytes]:
     staged: dict[str, bytes] = {}
-    for name in _LEARNING_ARTIFACTS:
+    for name in _EXPORT_ARTIFACTS:
         payload = _read_artifact_bytes(task_root, name)
         if payload is not None:
             staged[name] = payload
@@ -371,7 +361,7 @@ def _manifest_bytes(profile: str, state: object, decision: object) -> bytes:
 
 def _learning_index_bytes(staged: dict[str, bytes]) -> bytes:
     lines = ["# 学习资料索引\n"]
-    for name in _LEARNING_ARTIFACTS:
+    for name in _EXPORT_ARTIFACTS:
         if name in staged:
             lines.append(f"- [{name}]({name})")
     return ("\n".join(lines) + "\n").encode("utf-8")

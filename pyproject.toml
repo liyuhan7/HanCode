@@ -52,6 +52,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 hancode = [
+    "runtime/*.mts",
     "_demo_fixture/*.md",
     "_demo_fixture/src/*.py",
     "_demo_fixture/tests/*.py",

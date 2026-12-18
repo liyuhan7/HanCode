@@ -2785,3 +2785,29 @@
 - 实现：`TaskService.create` 新增 `description_file` 参数，读取 UTF-8 文件并复制为任务 workspace 内的 `TASK_DESCRIPTION.md`；`task create` CLI 新增 `--description-file` 选项；`ContextBuilder` 在 SPEC/PLAN 阶段将其读入为可选 section `task_description`（缺失时不产生 context risk，兼容既有任务），并纳入 `_OMITTABLE_SECTIONS` 与 SPEC/PLAN 截断顺序末位。
 - 错误：文件不可读返回 `task_description_file_unreadable`，编码非法返回 `task_description_file_invalid_encoding`，均含建议修复动作。
 - 测试：新增 `tests/test_task_description_import.py`（服务/CLI/context 共 8 项）；全量 `1819 passed, 15 skipped`；Ruff、MyPy 通过。
+
+### 2026-12-18 — Pi 编程会话与课程保护
+
+- 直接编程通过 Python 和 TypeScript 之间的标准输入输出复用 Pi SDK。保留课程任务的运行、审批恢复和历史工作区读取入口。
+- 先验证缺少 code 命令、内部工作区被读到、交付查询写状态、回退后资格未失效等失败情形。使用本地 OpenAI 兼容服务和真实 Pi 1.8.0 SDK 验证 CLI 与 Textual 的连续两轮会话、拒绝课程文件写入、失败后修复及学习材料导出。
+- 测试入口为 tests/test_pi_session.py、tests/test_code_task.py 和 tests/test_s14_delivery_service.py。设置 HANCODE_PI_TEST=1 启用本机 SDK 集成测试。未使用真实模型凭据。
+
+#### 直接编程耗时对照
+
+在 Windows 本机以 `eff24a0` 为课程流程基线，使用 `examples/broken_project`，每轮从同一份未实现的整数加法开始。每个模型决策固定等待 250 ms，审批立即同意，运行 `python -m unittest discover -s tests -q`。三次独立执行取中位数，单位为秒。
+
+| 入口 | 首次测试通过 | 整轮结束 | 模型决策次数 |
+|---|---:|---:|---:|
+| 完整六阶段 | 3.727 | 6.259 | 12 |
+| HanCode 直接编程 | 3.104 | 3.469 | 4 |
+| 原生 Pi SDK | 2.532 | 2.847 | 4 |
+
+课程流程用 MockLLM，沿用演示的正常交付步骤，移除故意触发拒绝和失败的动作。新入口与原生 Pi 使用同一个本地脚本服务，依次读取、修改、测试和回答。两者均包含启动 Node 和 Pi 的时间。HanCode 取测试工具成功事件时间，原生 Pi 取带有成功测试输出的下一次模型请求到达时间。原生 Pi 使用自带读写和 Bash 工具，不承担课程审批、检查点与学习证据开销。新入口预热后整轮中位数为 2.091 秒。
+
+该实验衡量固定决策路径的耗时，不能预测真实模型的推理速度、任务成功率或复杂项目的提速倍数。生产场景还需分别统计等待人工审批、模型推理、测试执行和失败重试时间。
+
+#### 验收记录
+
+- 在隔离副本设置 `HANCODE_PI_TEST=1` 和 `HANCODE_RUN_PROVIDER_SMOKE=0`，执行 `pytest tests -q`，1840 项通过，16 项跳过。Ruff 通过，mypy 检查的 153 个源文件无错误。
+- Windows 下连续回答问题曾偶发 `state_write_error`。运行结束后在 UI 线程应用任务结果，复用返回的状态刷新列表，避免立即重读全部任务。30 轮问答复测通过。另以真实 Pi SDK、本地模拟模型验证了修改后暂停和恢复，最终测试通过且检查点数保持为 1。
+- 重新构建源码包与 wheel，在隔离环境安装 wheel 后执行直接编程和界面测试，36 项通过，1 项跳过。离线演示通过。未调用真实付费模型，未在远程 CI 或其他操作系统上运行。

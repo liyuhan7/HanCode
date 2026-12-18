@@ -9,6 +9,7 @@ from hancode.core.delivery_evidence import (
     DeliveryResult,
     KnowledgeItem as CoreKnowledgeItem,
     RequirementCoverage as CoreRequirementCoverage,
+    RequirementStatus,
 )
 from hancode.core.models import TaskStatus
 from hancode.delivery_support.result import (
@@ -122,13 +123,17 @@ class DeliveryService:
         return self._pipeline.finalize(task_root, task_id)
 
     def get_result(self, project_root: Path, task_id: str) -> DeliveryResult:
-        """Return the persisted delivery decision through the unified pipeline."""
-        return self.finalize(project_root, task_id)
+        """Evaluate the same contract as finalize, without publishing or changing state."""
+        if _has_learning_evidence(project_root, task_id):
+            return self.evaluate_learning(project_root, task_id)
+        return self._pipeline.evaluate(task_path(project_root, task_id), task_id)
 
     def finalize_learning(
         self,
         project_root: Path,
         task_id: str,
+        *,
+        update_status: bool = True,
     ) -> DeliveryResult:
         """Publish the S14 design-format delivery summary (DELIVERABLES.md).
 
@@ -218,9 +223,10 @@ class DeliveryService:
             task_root,
             "DELIVERABLES.md",
             rendered,
-            state_transform=lambda current: replace(current, status=result.status),
+            state_transform=(lambda current: replace(current, status=result.status))
+            if update_status else None,
         )
-        if latest_diff is not None:
+        if update_status and latest_diff is not None:
             self._pipeline.record_diff(task_root, task_id, latest_diff)
         return result
 
@@ -263,7 +269,16 @@ class DeliveryService:
         snapshot = collected.snapshot
         return DeliveryResult(
             task_id=task_id,
-            requirements=(),
+            requirements=tuple(
+                CoreRequirementCoverage(
+                    requirement_id=req.id,
+                    status=RequirementStatus(collected.matrix.coverage[req.id]),
+                    evidence=req.acceptance_evidence,
+                    risk=None,
+                    is_core=req.is_core,
+                )
+                for req in snapshot.requirements
+            ),
             knowledge_items=(),
             review_risks=(),
             latest_test_report_sha256=(
@@ -308,6 +323,6 @@ class DeliveryService:
 
 
 def _has_learning_evidence(project_root: Path, task_id: str) -> bool:
-    from hancode.app.learning_service import LearningService
+    from hancode.app.learning_service import uses_learning_contract
 
-    return bool(LearningService().load_snapshot(project_root, task_id).requirements)
+    return uses_learning_contract(project_root, task_id)

@@ -283,9 +283,12 @@ def test_end_to_end_ask_answer_resume_writes_spec(tmp_path: Path) -> None:
         async with app.run_test():
             app.submit_input("Write the spec.")
             await app.workers.wait_for_complete()
-            # Paused for input.
+            # A live summary can contain a question before the worker returns.
+            # Once the worker finishes, the user must be able to answer it.
+            assert app.controller.can_mutate()
             assert app.controller.state.pending_interaction_id is not None
             app.submit_answer("Use FastAPI.")
+            assert app.controller.state.busy, app.controller.state.last_error
             await app.workers.wait_for_complete()
 
     asyncio.run(_run())

@@ -424,3 +424,17 @@ class ApprovalRequestBuilder:
             truncated=truncated,
             redacted=redacted,
         )
+
+def approval_still_valid(project_root: Path, state: TaskState, record: ApprovalRecord) -> bool:
+    """Check the exact target snapshot and task that the user approved."""
+    if (record.phase is not state.current_phase or record.task_id != state.task_id
+        or record.checkpoint_seq_at_request != state.checkpoint_seq
+        or record.latest_checkpoint_at_request != state.latest_checkpoint):
+        return False
+    for target in record.targets:
+        path = (project_root / target.path).resolve()
+        if not path.is_relative_to(project_root.resolve()) or path.exists() != target.exists:
+            return False
+        if target.exists and (not target.before_sha256 or _compute_file_hash(path) != target.before_sha256):
+            return False
+    return True

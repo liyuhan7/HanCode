@@ -102,10 +102,12 @@ def probe_redacted_file_sha256(project_root: Path, path: str) -> FileFingerprint
     )
 
 
-def read_file(project_root: Path, path: str) -> ToolResult:
+def read_file(project_root: Path, path: str, *, project_only: bool = False) -> ToolResult:
     resolved = _resolve_path(project_root, path)
     if isinstance(resolved, str):
         return _failed("read_file", resolved)
+    if project_only and _internal_path(resolved.relative):
+        return _failed("read_file", "Internal workspace files are not available.")
     if not resolved.target.exists():
         return _failed("read_file", "File does not exist.")
     if not resolved.target.is_file():
@@ -253,10 +255,12 @@ def edit_file(project_root: Path, path: str, old_string: str, new_string: str) -
     )
 
 
-def list_files(project_root: Path, path: str = ".") -> ToolResult:
+def list_files(project_root: Path, path: str = ".", *, project_only: bool = False) -> ToolResult:
     resolved = _resolve_path(project_root, path)
     if isinstance(resolved, str):
         return _failed("list_files", resolved)
+    if project_only and _internal_path(resolved.relative):
+        return _failed("list_files", "Internal workspace files are not available.")
     if not resolved.target.exists():
         return _failed("list_files", "Directory does not exist.")
     if not resolved.target.is_dir():
@@ -264,8 +268,10 @@ def list_files(project_root: Path, path: str = ".") -> ToolResult:
 
     files: list[str] = []
     try:
-        for candidate in _walk_files(resolved.root, resolved.target):
+        for candidate in _walk_files(resolved.root, resolved.target, project_only):
             safe_relative = _safe_relative_file(resolved.root, candidate)
+            if project_only and safe_relative and _internal_path(safe_relative):
+                continue
             if safe_relative is not None and not is_sensitive_path(safe_relative):
                 files.append(safe_relative)
     except OSError as exc:
@@ -278,7 +284,7 @@ def list_files(project_root: Path, path: str = ".") -> ToolResult:
     )
 
 
-def search_text(project_root: Path, query: str) -> ToolResult:
+def search_text(project_root: Path, query: str, *, project_only: bool = False) -> ToolResult:
     if not isinstance(query, str) or not query.strip():
         return _failed(
             "search_text", "Search query must be non-empty.", error_code="invalid_argument"
@@ -295,11 +301,13 @@ def search_text(project_root: Path, query: str) -> ToolResult:
     credential_files: dict[str, str] = {}
     credential_aliases: set[str] = set()
     try:
-        for candidate in _walk_files(root, root):
+        for candidate in _walk_files(root, root, project_only):
             relative = _lexical_relative(root, candidate)
             if relative is None or not candidate.is_file():
                 continue
             safe_relative = _safe_relative_file(root, candidate)
+            if project_only and safe_relative and _internal_path(safe_relative):
+                continue
             if is_sensitive_path(relative):
                 if safe_relative is not None:
                     credential_files.setdefault(safe_relative, relative)
@@ -380,7 +388,13 @@ def _safe_relative_file(root: Path, candidate: Path) -> str | None:
     return resolved.relative_to(root).as_posix()
 
 
-def _walk_files(project_root: Path, start_root: Path) -> Iterator[Path]:
+def _internal_path(relative: str) -> bool:
+    return any(part.casefold() in {".hancode", ".git", ".pi"} for part in Path(relative).parts)
+
+
+def _walk_files(
+    project_root: Path, start_root: Path, project_only: bool = False
+) -> Iterator[Path]:
     """Yield workspace files while pruning noisy or unsafe directories early."""
     if start_root.name.casefold() in _PRUNED_DIRECTORY_NAMES:
         return
@@ -395,7 +409,8 @@ def _walk_files(project_root: Path, start_root: Path) -> Iterator[Path]:
         dirnames[:] = [
             dirname
             for dirname in dirnames
-            if _should_descend(project_root, current_path / dirname, dirname)
+            if (not project_only or not _internal_path(dirname))
+            and _should_descend(project_root, current_path / dirname, dirname)
         ]
         yield from (current_path / filename for filename in filenames)
 

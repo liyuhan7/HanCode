@@ -977,7 +977,9 @@ def rollback_last_checkpoint(
     phase_completed.update({"code": False, "test": False, "review": False})
     rolled_back_state = replace(
         state,
+        status=TaskStatus.BLOCKED if state.status is TaskStatus.COMPLETED else state.status,
         latest_test_status="none",
+        latest_build_status="none",
         test_status_consumed=False,
         source_edits_this_phase=0,
         rollback_required=False,

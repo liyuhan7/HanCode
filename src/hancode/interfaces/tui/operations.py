@@ -8,13 +8,14 @@ state machine or duplicate any harness operation.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from enum import Enum
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from hancode.app.approval_service import ApprovalService
 from hancode.app.build_service import BuildSummary
+from hancode.app.code_session import CodeConversation, CodeTask
 from hancode.app.build_service import BuildService
 from hancode.app.change_inspection_service import ChangeInspectionService
 from hancode.app.checkpoint_inspection_service import CheckpointInspectionService
@@ -55,9 +56,6 @@ class TuiOperationKind(str, Enum):
     LIST_ARTIFACTS = "list_artifacts"
     READ_ARTIFACT = "read_artifact"
 
-    # Reserved by the S5 contract.  Their UI and query worker implementations
-    # land in later slices; keeping the names here prevents another operation
-    # vocabulary from being invented by those slices.
     DIFF = "diff"
     TEST_REPORT = "test_report"
     CHECKPOINTS = "checkpoints"
@@ -76,6 +74,13 @@ class TuiRunObserver(Protocol):
     def on_trace(self, event: TraceEvent) -> None: ...
 
     def on_task_summary(self, summary: TaskSummary) -> None: ...
+
+
+@runtime_checkable
+class CodeObserver(TuiRunObserver, Protocol):
+    def confirm(self, preview: str) -> bool: ...
+
+    def on_delta(self, text: str) -> None: ...
 
 
 class _TaskSummaryForwardingObserver:
@@ -124,47 +129,20 @@ class TuiIntent:
     event_id: str | None = None
     expected_checkpoint_id: str | None = None
     export_output_dir: Path | None = None
+    direct: bool = False
 
 
-@dataclass(frozen=True, slots=True)
-class TuiOperation:
-    """An executable, request-identified application operation."""
+@dataclass(frozen=True, slots=True, kw_only=True)
+class TuiOperation(TuiIntent):
+    """An intent bound to its worker request."""
 
     request_id: str
-    kind: TuiOperationKind
-    task_id: str | None = None
-    goal: str | None = None
-    resume: bool = False
-    answer: str | None = None
-    interaction_id: str | None = None
-    approval_id: str | None = None
-    reason: str | None = None
-    artifact_name: str | None = None
-    diff_scope: str | None = None
-    diff_path: str | None = None
-    event_id: str | None = None
-    expected_checkpoint_id: str | None = None
-    export_output_dir: Path | None = None
 
     @classmethod
     def from_intent(cls, intent: TuiIntent, *, request_id: str) -> TuiOperation:
-        return cls(
-            request_id=request_id,
-            kind=intent.kind,
-            task_id=intent.task_id,
-            goal=intent.goal,
-            resume=intent.resume,
-            answer=intent.answer,
-            interaction_id=intent.interaction_id,
-            approval_id=intent.approval_id,
-            reason=intent.reason,
-            artifact_name=intent.artifact_name,
-            diff_scope=intent.diff_scope,
-            diff_path=intent.diff_path,
-            event_id=intent.event_id,
-            expected_checkpoint_id=intent.expected_checkpoint_id,
-            export_output_dir=intent.export_output_dir,
-        )
+        return cls(request_id=request_id, **{
+            item.name: getattr(intent, item.name) for item in fields(TuiIntent)
+        })
 
 
 @dataclass(frozen=True, slots=True)
@@ -243,6 +221,7 @@ class TuiOperationExecutor:
     def __init__(self, project_root: Path, services: TuiServices) -> None:
         self._project_root = project_root
         self._services = services
+        self.conversation = CodeConversation(project_root)
 
     def execute(
         self,
@@ -313,6 +292,15 @@ class TuiOperationExecutor:
                 if trace_observer is not None
                 else None
             )
+            if operation.direct:
+                if not isinstance(trace_observer, CodeObserver):
+                    raise HanCodeError(_invalid_operation("Interactive confirmation required."))
+                task = CodeTask(self._project_root, selected, trace_observer.confirm)
+                task.pause = pause_token or PauseToken()
+                if observer:
+                    task.trace = observer.on_trace
+                final = self.conversation.run(task, trace_observer.on_delta)
+                return TaskSummary.from_state(final)
             if pause_token is not None:
                 return self._services.task.run(
                     self._project_root,
@@ -431,25 +419,13 @@ class TuiOperationExecutor:
     def _select_task(self, task_id: str | None) -> TaskSelectionResult:
         selected = self._require_task(task_id, "select task")
         summary = self._services.task.get(self._project_root, selected)
-        events: list[TraceEvent] = []
-        after_seq = 0
         try:
-            while True:
-                page = self._services.inspection.read_trace(
-                    self._project_root,
-                    selected,
-                    after_seq=after_seq,
-                    limit=500,
-                )
-                events.extend(page.events)
-                if not page.has_more or page.next_seq is None:
-                    break
-                after_seq = page.next_seq
+            events = self._read_trace(selected).events
         except HanCodeError:
             # Selection remains useful when a trace is absent or unreadable;
             # the existing UI treats that case as an empty activity feed.
-            events = []
-        return TaskSelectionResult(summary=summary, trace_events=tuple(events[-500:]))
+            events = ()
+        return TaskSelectionResult(summary=summary, trace_events=events)
 
     def _read_trace(self, task_id: str) -> TracePage:
         events: list[TraceEvent] = []
