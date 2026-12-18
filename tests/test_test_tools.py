@@ -26,17 +26,20 @@ def test_run_tests_executes_configured_command_as_argv(tmp_path: Path) -> None:
         stderr="",
         command="pytest -q",
     )
-    assert calls == [
-        {
-            "args": (["pytest", "-q"],),
-            "cwd": tmp_path,
-            "text": False,
-            "capture_output": True,
-            "check": False,
-            "shell": False,
-            "timeout": 120.0,
-        }
-    ]
+    assert len(calls) == 1
+    call = calls[0]
+    env = call.pop("env")
+    assert isinstance(env, dict)
+    assert env["PYTHONDONTWRITEBYTECODE"] == "1"
+    assert call == {
+        "args": (["pytest", "-q"],),
+        "cwd": tmp_path,
+        "text": False,
+        "capture_output": True,
+        "check": False,
+        "shell": False,
+        "timeout": 120.0,
+    }
 
 
 def test_run_tests_reports_timeout_without_leaking_command_arguments(tmp_path: Path) -> None:
@@ -154,3 +157,24 @@ def test_run_tests_rejects_shell_syntax_without_starting_runner(
     assert result.error_summary == "Shell syntax is not supported for test commands."
     assert result.command is None
     assert calls == []
+
+
+def test_run_tests_avoids_stale_python_bytecode_after_same_size_edit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
+    (tmp_path / "src").mkdir()
+    module = tmp_path / "src" / "a.py"
+    module.write_text("value = 1", encoding="utf-8")
+    (tmp_path / "check.py").write_text(
+        "from src.a import value\nassert value == 2\n", encoding="utf-8"
+    )
+
+    first = run_tests(tmp_path, "python check.py")
+    assert first.success is False
+
+    module.write_text("value = 2", encoding="utf-8")
+    second = run_tests(tmp_path, "python check.py")
+
+    assert second.success is True
+    assert not (tmp_path / "src" / "__pycache__").exists()

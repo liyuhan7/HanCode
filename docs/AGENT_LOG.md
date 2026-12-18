@@ -2811,3 +2811,9 @@
 - 在隔离副本设置 `HANCODE_PI_TEST=1` 和 `HANCODE_RUN_PROVIDER_SMOKE=0`，执行 `pytest tests -q`，1840 项通过，16 项跳过。Ruff 通过，mypy 检查的 153 个源文件无错误。
 - Windows 下连续回答问题曾偶发 `state_write_error`。运行结束后在 UI 线程应用任务结果，复用返回的状态刷新列表，避免立即重读全部任务。30 轮问答复测通过。另以真实 Pi SDK、本地模拟模型验证了修改后暂停和恢复，最终测试通过且检查点数保持为 1。
 - 重新构建源码包与 wheel，在隔离环境安装 wheel 后执行直接编程和界面测试，36 项通过，1 项跳过。离线演示通过。未调用真实付费模型，未在远程 CI 或其他操作系统上运行。
+
+### 2026-12-18 — 修复 run_tests 连续复测命中陈旧 `.pyc` 导致 CI 失败
+
+- 根因：GitHub Actions (`ubuntu-latest`) 运行 `tests/test_code_task.py::test_automatic_check_feeds_failure_back_to_pi` 时，首次 `python check.py` 生成了 `src/__pycache__/a.cpython-311.pyc`；同一秒内将 `src/a.py` 从 `value = 1` 改为等长的 `value = 2`（均为 9 字节）后，复测因秒级 mtime 与文件大小均未变化而误读旧 `.pyc`。
+- 修复：`src/hancode/tooling/test_tools.py` 的 `run_tests` 在子进程环境变量中默认设置 `PYTHONDONTWRITEBYTECODE=1`，防止测试运行写入可能干扰快速修改-复测循环的字节码缓存。
+- 验证：新增回归测试 `tests/test_test_tools.py::test_run_tests_avoids_stale_python_bytecode_after_same_size_edit`（修复前红、修复后绿）；取消父进程 `PYTHONDONTWRITEBYTECODE` 后执行 `test_test_tools.py`、`test_tool_factory.py`、`test_code_task.py`、`test_pi_session.py`（`HANCODE_PI_TEST=1`），40 通过、1 跳过；`ruff check src tests` 与 `mypy src` 通过。

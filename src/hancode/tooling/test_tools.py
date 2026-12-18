@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import locale
+import os
 from pathlib import Path
 import shlex
 import subprocess
@@ -39,10 +40,12 @@ def run_tests(
 
     redacted_command = redact_text(command)
     selected_runner = subprocess.run if runner is None else runner
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
     try:
         completed = selected_runner(
             argv,
             cwd=project_root,
+            env=env,
             text=False,
             capture_output=True,
             check=False,
