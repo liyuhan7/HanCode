@@ -3567,3 +3567,12 @@ HanCode MVP 完成必须同时满足：
 
 ---
 
+# 15. 增量任务记录（post-MVP）
+
+## 2026-09-15 · 任务描述文件导入
+
+* 需求：课程任务常以单个文件描述，`task create` 时可直接将该文件导入任务。
+* 实现范围：`TaskService.create` 新增 `description_file` 参数（复制为任务 workspace 内 `TASK_DESCRIPTION.md`）；CLI `task create --description-file`；SPEC/PLAN 阶段 `ContextBuilder` 读入可选 section `task_description`（缺失不报风险）。
+* 结构化错误：`task_description_file_unreadable`、`task_description_file_invalid_encoding`。
+* 测试：`tests/test_task_description_import.py`；全量 `1819 passed, 15 skipped`；`ruff check`、`mypy src` 通过。
+* 非目标：不做 docx/PDF 解析、不做项目级合并、不调整 tool policy 保护范围。

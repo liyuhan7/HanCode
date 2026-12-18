@@ -37,17 +37,18 @@ _REQUIRED_ARTIFACTS = {
 }
 
 _OMITTABLE_SECTIONS = frozenset(
-    {"experience", "project_memory", "project_structure"}
+    {"experience", "project_memory", "project_structure", "task_description"}
 )
 
 _TRUNCATION_ORDER = {
-    Phase.SPEC: ("project_memory", "experience", "course_context"),
+    Phase.SPEC: ("project_memory", "experience", "course_context", "task_description"),
     Phase.PLAN: (
         "experience",
         "project_memory",
         "project_structure",
         "course_context",
         "spec",
+        "task_description",
     ),
     Phase.CODE: ("source_snippets", "protected_patterns", "plan", "spec", "remediation_scope"),
     Phase.TEST: ("checkpoint", "changed_files", "test_strategy", "plan"),
@@ -154,6 +155,7 @@ def build_context(
         sections["course_context"] = _read_required_course_context(
             config.hancode_root / "course_context.md", phase
         )
+        _add_optional_task_description(sections, risks, task_root)
         _add_optional_project_document(
             sections, risks, config.hancode_root / "project_memory.md", "project_memory"
         )
@@ -164,6 +166,7 @@ def build_context(
         sections["course_context"] = _read_required_course_context(
             config.hancode_root / "course_context.md", phase
         )
+        _add_optional_task_description(sections, risks, task_root)
         _add_optional_project_document(
             sections, risks, config.hancode_root / "project_memory.md", "project_memory"
         )
@@ -1029,6 +1032,21 @@ def _validate_context_identity(
             "matching_task_config_required",
             f"Load configuration for task {task_id} before building context.",
         )
+
+
+def _add_optional_task_description(
+    sections: dict[str, object],
+    risks: list[dict[str, object]],
+    task_root: Path,
+) -> None:
+    # Imported description files are opt-in: a missing file is normal for
+    # legacy tasks and must not surface as a context risk.
+    description_path = task_root / "TASK_DESCRIPTION.md"
+    if _is_link(description_path) or not description_path.is_file():
+        return
+    _add_optional_project_document(
+        sections, risks, description_path, "task_description"
+    )
 
 
 def _add_optional_project_document(

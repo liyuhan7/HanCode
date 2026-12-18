@@ -307,13 +307,24 @@ def export_command(
 def task_create(
     goal: str = typer.Argument(..., help="Natural-language task goal."),
     task_id: str | None = typer.Option(None, "--task-id", help="Explicit task ID."),
+    description_file: Path | None = typer.Option(
+        None,
+        "--description-file",
+        help=(
+            "Import a task description file into the task workspace as "
+            "TASK_DESCRIPTION.md."
+        ),
+    ),
     project_root: Path = typer.Option(
         Path("."), "--project-root", help="Project root containing .hancode."
     ),
 ) -> None:
     """Create a new task with a non-empty goal."""
     try:
-        summary = task_service.create(project_root, goal, task_id=task_id)
+        create_kwargs: dict[str, object] = {"task_id": task_id}
+        if description_file is not None:
+            create_kwargs["description_file"] = description_file
+        summary = task_service.create(project_root, goal, **create_kwargs)  # type: ignore[arg-type]
         _emit(
             {
                 "command": "task create",

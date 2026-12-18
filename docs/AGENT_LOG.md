@@ -2778,3 +2778,10 @@
 
 - 左侧分类列表按 `→` 聚焦右侧命令列表，右侧命令列表按 `←` 返回左侧；搜索框左右箭头行为不拦截。
 - 帮助弹窗提示同步显示 `←→ 切换列表`，并新增对应 UI 回归断言。
+
+### 2026-09-15 — 任务描述文件导入（--description-file）
+
+- 背景：课程任务常以单个文件描述（如 `实验需求.md`），希望随 `task create` 直接导入任务。
+- 实现：`TaskService.create` 新增 `description_file` 参数，读取 UTF-8 文件并复制为任务 workspace 内的 `TASK_DESCRIPTION.md`；`task create` CLI 新增 `--description-file` 选项；`ContextBuilder` 在 SPEC/PLAN 阶段将其读入为可选 section `task_description`（缺失时不产生 context risk，兼容既有任务），并纳入 `_OMITTABLE_SECTIONS` 与 SPEC/PLAN 截断顺序末位。
+- 错误：文件不可读返回 `task_description_file_unreadable`，编码非法返回 `task_description_file_invalid_encoding`，均含建议修复动作。
+- 测试：新增 `tests/test_task_description_import.py`（服务/CLI/context 共 8 项）；全量 `1819 passed, 15 skipped`；Ruff、MyPy 通过。

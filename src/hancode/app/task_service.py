@@ -65,6 +65,7 @@ class TaskService:
         goal: str,
         *,
         task_id: str | None = None,
+        description_file: Path | None = None,
     ) -> TaskSummary:
         selected_task_id = (
             _next_task_id(project_root) if task_id is None else task_id.strip()
@@ -75,8 +76,43 @@ class TaskService:
             goal=goal,
             allow_existing=False,
         )
+        if description_file is not None:
+            self._import_description_file(task_root, description_file)
         state = load_state(task_root)
         return TaskSummary.from_state(state)
+
+    def _import_description_file(self, task_root: Path, description_file: Path) -> None:
+        """Copy a task description document into the task workspace."""
+        try:
+            content = description_file.read_text(encoding="utf-8")
+        except OSError:
+            raise HanCodeError(
+                StructuredError(
+                    error_code="task_description_file_unreadable",
+                    message=(
+                        "Task description file could not be read: "
+                        f"{description_file}."
+                    ),
+                    phase="spec",
+                    denied_rule="existing_description_file_required",
+                    suggested_fix=(
+                        "Provide an existing task description file path with read "
+                        "access."
+                    ),
+                )
+            ) from None
+        except UnicodeError:
+            raise HanCodeError(
+                StructuredError(
+                    error_code="task_description_file_invalid_encoding",
+                    message=f"Task description file is not valid UTF-8: {description_file}.",
+                    phase="spec",
+                    denied_rule="utf8_description_file_required",
+                    suggested_fix="Save the task description file as UTF-8 and retry.",
+                )
+            ) from None
+        target = task_root / "TASK_DESCRIPTION.md"
+        target.write_text(content, encoding="utf-8")
 
     def get(self, project_root: Path, task_id: str) -> TaskSummary:
         root = task_path(project_root, task_id)
